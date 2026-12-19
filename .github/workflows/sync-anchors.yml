@@ -1,0 +1,67 @@
+# Keeps anchors.json in this repo equal to the month starts the admin sets in the admin panel (hijri.iiuc.net/admin),
+# so older systems that read the file keep working. The live copy is always available at https://hijri.iiuc.net/api/v1/anchors.
+name: Sync anchors.json
+
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Overwrite anchors.json even if it has months the API does not know'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-anchors
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch anchors from the API
+        run: |
+          curl --fail --silent --show-error --retry 3 --retry-delay 5 --max-time 30 \
+            https://hijri.iiuc.net/api/v1/anchors -o /tmp/anchors.new.json
+
+      - name: Check and update anchors.json
+        env:
+          FORCE: ${{ inputs.force }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          new = json.load(open('/tmp/anchors.new.json'))
+          old = json.load(open('anchors.json'))
+          def key(a): return a['hijriDate']
+          na = new.get('anchors')
+          if not isinstance(na, list) or not na:
+              sys.exit('API answered without anchors; leaving anchors.json alone')
+          for a in na:
+              for f in ('hijriDate', 'gregStart', 'lastUpdated', 'link'):
+                  if f not in a: sys.exit(f'API entry is missing {f}; leaving anchors.json alone')
+          api_months = {key(a) for a in na}
+          only_here = [key(a) for a in old['anchors'] if key(a) not in api_months]
+          if only_here and os.environ.get('FORCE') != 'true':
+              sys.exit('anchors.json has months the API does not know: ' + ', '.join(only_here) +
+                       '. Add them in the admin panel (hijri.iiuc.net/admin), or run this workflow by hand with "force" to overwrite the file.')
+          print('ok to update')
+          PY
+          cp /tmp/anchors.new.json anchors.json
+
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- anchors.json; then
+            echo "anchors.json is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add anchors.json
+          git commit -m "Sync anchors.json from the admin panel"
+          git push
