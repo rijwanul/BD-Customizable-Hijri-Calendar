@@ -1,5 +1,7 @@
 User-agent: *
 Allow: /
 Disallow: /get/theme/data.html
+Disallow: /admin/
+Disallow: /api/
 
 Sitemap: https://hijri.iiuc.net/sitemap.xml
